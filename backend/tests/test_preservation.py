@@ -264,26 +264,50 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(len(matching),1)
         self.assertEqual(matching[0].data_type,'s')
 
+    def legacy_roster(self, *rows):
+        from openpyxl import Workbook
+        path = Path(self.temp.name) / 'roster.xlsx'
+        book = Workbook()
+        book.active.append(['부서', '실명', '팀명', '사번', '성명', '직급', '핸드폰'])
+        for row in rows:
+            book.active.append(row)
+        book.save(path)
+        book.close()
+        return path
+
     def test_import_preview_and_org_reset_do_not_erase_phone(self):
-        import pandas as pd
-        data=[['']*53 for _ in range(2)]
-        data[0][4:7]=['Dept','Office A','Team A'];data[0][11:13]=['A','One'];data[0][15]='G4'
-        data[1][5]='Office B';data[1][11:13]=['B','Two'];data[1][15]='G4'
-        with patch.object(pd,'read_excel',return_value=pd.DataFrame(data)):
-            preview=db.preview_employees_from_excel('mock.xlsx')
-            self.assertEqual(db.get_employee_by_emp_id('B')['team_name'],'Team')
-            db.upsert_employees_from_excel('mock.xlsx',preview['preview_token'])
+        path = self.legacy_roster(['Dept', 'Office A', 'Team A', 'A', 'One', 'G4'],
+                                  ['', 'Office B', '', 'B', 'Two', 'G4'])
+        preview = db.preview_employees_from_excel(path)
+        self.assertEqual(db.get_employee_by_emp_id('B')['team_name'],'Team')
+        db.upsert_employees_from_excel(path, preview['preview_token'])
         self.assertEqual(db.get_employee_by_emp_id('B')['team_name'],'Office B')
         self.assertEqual(db.get_employee_by_emp_id('B')['phone'],'01012340000')
 
     def test_stale_import_preview_rolls_back(self):
-        import pandas as pd
-        data=[['']*53];data[0][11:13]=['A','One'];data[0][15]='G4'
-        with patch.object(pd,'read_excel',return_value=pd.DataFrame(data)):
-            preview=db.preview_employees_from_excel('mock.xlsx')
-            db.update_employee_info('A','Concurrent','Other','G1',None)
-            with self.assertRaises(ValueError):db.upsert_employees_from_excel('mock.xlsx',preview['preview_token'])
+        path = self.legacy_roster(['', '', '', 'A', 'One', 'G4'])
+        preview = db.preview_employees_from_excel(path)
+        db.update_employee_info('A','Concurrent','Other','G1',None)
+        with self.assertRaisesRegex(ValueError, '미리보기 이후'):
+            db.upsert_employees_from_excel(path, preview['preview_token'], confirm_name_changes=True)
         self.assertEqual(db.get_employee_by_emp_id('A')['name'],'Concurrent')
+
+    def test_confirmed_roster_rename_preserves_submission_and_export(self):
+        self.assertEqual(self.post('/evaluations/submit', self.payload()).status_code, 200)
+        detail = self.detail()
+        exported = db.get_evaluation_results_for_export().to_json()
+        path = self.legacy_roster(['New dept', '', '', 'A', 'New One', 'G3'],
+                                  ['New dept', '', '', 'B', 'New Two', 'G3'])
+        preview = db.preview_employees_from_excel(path)
+        self.assertEqual(preview['name_change_count'], 2)
+        db.upsert_employees_from_excel(path, preview['preview_token'], confirm_name_changes=True)
+        self.assertEqual(self.detail(), detail)
+        self.assertEqual(db.get_evaluation_results_for_export().to_json(), exported)
+        self.assertEqual(db.get_employee_by_emp_id('A')['id'], 1)
+        self.assertEqual(db.get_employee_by_emp_id('B')['id'], 2)
+        self.assertEqual(db.get_employee_by_emp_id('A')['name'], 'New One')
+        self.assertEqual(db.get_employee_by_emp_id('B')['name'], 'New Two')
+        self.assertEqual(db.preview_employees_from_excel(path)['skipped'], 2)
 
     def test_upload_filename_cannot_select_filesystem_path(self):
         with patch.object(db,'preview_employees_from_excel',return_value={'ok':True}) as preview:

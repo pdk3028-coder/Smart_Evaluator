@@ -1,11 +1,11 @@
 import sqlite3
 import os
-import pandas as pd
 from datetime import datetime
 from werkzeug.security import generate_password_hash, check_password_hash
 
 import platform
-from records import validate_period, freeze_project_questions, export_results
+from records import validate_period, freeze_project_questions, export_results, question_revision
+from roster import read_roster
 
 if platform.system() == 'Windows':
     DB_PATH = r"C:\Users\user06065\Desktop\Code Test\employees.db"
@@ -171,151 +171,64 @@ def get_all_employees():
     return [dict(row) for row in rows]
 
 def parse_employees_from_excel(filepath):
-    """
-    엑셀 파일을 읽고 쓰기 없이 사원 변경 후보를 반환합니다.
-    1-based index 기준 다음 컬럼들을 매핑합니다.
-      - 5번째 컬럼 (Index 4): 부서명
-      - 6번째 컬럼 (Index 5): 실명
-      - 7번째 컬럼 (Index 6): 팀명
-      - 12번째 컬럼 (Index 11): 사번 (emp_id)
-      - 13번째 컬럼 (Index 12): 성명 (name)
-      - 16번째 컬럼 (Index 15): 직급 (position)
-    
-    팀명이 공란일 때 한 칸 좌측의 실명, 실명도 공란일 때 한 칸 좌측의 부서를 팀명으로 폴백 처리합니다.
-    병합 셀은 상위 소속의 경계를 고려해 행 단위로 상속합니다.
-    """
-    df = pd.read_excel(filepath, dtype=str)
-    if len(df.columns) < 16:
-        raise ValueError("사원명부에는 소속·사번·성명·직급 열이 필요합니다. 명부 양식을 확인해 주세요.")
-    
-    # 0-based index 기준 데이터 컬럼 안전 추출
-    def get_col(col_idx):
-        if col_idx < len(df.columns):
-            return df.iloc[:, col_idx]
-        return pd.Series([''] * len(df))
-
-    # 데이터 정리 함수 (NaN 및 .0 제거)
-    def clean_series(series):
-        def clean_val(x):
-            s = str(x).strip()
-            if s.lower() in ['nan', 'none', '', 'nat']:
-                return ''
-            if s.endswith('.0'):
-                return s[:-2]
-            return s
-        return series.apply(clean_val)
-
-    # 병합 셀 대응을 위해 행 단위로 조직명 전파를 수행합니다.
-    depts_list = []
-    reals_list = []
-    teams_list = []
-    
-    curr_dept = ""
-    curr_real = ""
-    curr_team = ""
-    
-    def clean_val_single(x):
-        s = str(x).strip()
-        if s.lower() in ['nan', 'none', '', 'nat']:
-            return ''
-        if s.endswith('.0'):
-            return s[:-2]
-        return s
-
-    for i in range(len(df)):
-        dept_val = clean_val_single(df.iloc[i, 4])
-        real_val = clean_val_single(df.iloc[i, 5])
-        team_val = clean_val_single(df.iloc[i, 6])
-        
-        # 세 소속 정보 필드가 모두 비어있을 때만 이전 행의 값을 전파합니다 (병합 셀 상속).
-        # 특정 상위 부서명이 명시되어 있으면 이전 전파 상태를 리셋하고 해당 값들로 초기화합니다.
-        is_all_empty = (not dept_val and not real_val and not team_val)
-        
-        if not is_all_empty:
-            if dept_val:
-                curr_dept = dept_val
-                curr_real = real_val
-                curr_team = team_val
-            else:
-                if real_val:
-                    curr_real = real_val
-                    curr_team = team_val
-                if team_val:
-                    curr_team = team_val
-                    
-        depts_list.append(curr_dept)
-        reals_list.append(curr_real)
-        teams_list.append(curr_team)
-
-    depts = pd.Series(depts_list)
-    reals = pd.Series(reals_list)
-    teams = pd.Series(teams_list)
-
-    emp_ids = clean_series(get_col(11))
-    names = clean_series(get_col(12))
-    positions = clean_series(get_col(15))
-    phones = clean_series(get_col(52)) # 53번째 컬럼 (Index 52)
-
-    records = []
-    seen = set()
-    for i in range(len(df)):
-        emp_id, name = emp_ids.iloc[i], names.iloc[i]
-        if not emp_id or not name or emp_id.upper() == 'ADMIN':
-            continue
-        if emp_id in seen:
-            raise ValueError("명부에 중복 사번이 있습니다. 중복 행을 정리한 후 다시 업로드해 주세요.")
-        seen.add(emp_id)
-        records.append({'emp_id': emp_id, 'name': name,
-                        'team_name': teams.iloc[i] or reals.iloc[i] or depts.iloc[i],
-                        'position': positions.iloc[i], 'phone': phones.iloc[i]})
-    if not records:
-        raise ValueError("등록할 사원이 없습니다. 명부의 사번·성명 열을 확인해 주세요.")
-    return records
+    """기존 호출부에서 사용하던 사원 목록 반환 형식은 유지합니다."""
+    return read_roster(filepath)[1]
 
 
-def employee_import_plan(conn, records):
+def employee_import_plan(conn, records, layout):
+    existing = {row['emp_id']: row for row in conn.execute(
+        'SELECT emp_id,name,team_name,position,phone FROM employees')}
     changes = []
-    inserted = updated = skipped = 0
+    inserted = updated = skipped = renamed = 0
     for employee in records:
-        existing = conn.execute('SELECT name,team_name,position,phone FROM employees WHERE emp_id=?', (employee['emp_id'],)).fetchone()
+        previous = existing.pop(employee['emp_id'], None)
         new = dict(employee)
-        if existing and not new['phone']:
-            new['phone'] = existing['phone'] or ''
-        old = {key: existing[key] or '' for key in ('name','team_name','position','phone')} if existing else None
-        values = {key: new[key] for key in ('name','team_name','position','phone')}
-        if old is None:
+        old = None
+        if previous is None:
             inserted += 1
-        elif old != values:
-            updated += 1
         else:
-            skipped += 1
-        changes.append({'employee': new, 'before': old, 'changed': old != values})
-    from records import question_revision
-    return {'inserted': inserted, 'updated': updated, 'skipped': skipped,
-            'changes': changes, 'preview_token': question_revision(changes)}
+            old = {key: previous[key] or '' for key in ('name', 'team_name', 'position', 'phone')}
+            for key in ('team_name', 'position', 'phone'):
+                if not new[key]:
+                    new[key] = old[key]
+            if old['name'] != new['name']:
+                renamed += 1
+            if any(old[key] != new[key] for key in old):
+                updated += 1
+            else:
+                skipped += 1
+                continue
+        changes.append({'employee': new, 'before': old, 'changed': True})
+
+    # Bind the preview to the entire input, including unchanged rows, so a
+    # different file cannot silently replace a previously reviewed roster.
+    revision = question_revision([layout, records, changes, sorted(existing)])
+    return {'layout': layout, 'inserted': inserted, 'updated': updated, 'skipped': skipped,
+            'missing_count': len(existing), 'name_change_count': renamed,
+            'changes': changes, 'preview_token': revision}
 
 
 def preview_employees_from_excel(filepath):
-    records = parse_employees_from_excel(filepath)
+    layout, records = read_roster(filepath)
     conn = get_db_connection()
     try:
-        return employee_import_plan(conn, records)
+        return employee_import_plan(conn, records, layout)
     finally:
         conn.close()
 
 
-def upsert_employees_from_excel(filepath, preview_token=None):
-    records = parse_employees_from_excel(filepath)
+def upsert_employees_from_excel(filepath, preview_token, *, confirm_name_changes=False):
+    layout, records = read_roster(filepath)
     conn = get_db_connection()
     try:
         conn.execute('BEGIN IMMEDIATE')
-        plan = employee_import_plan(conn, records)
-        if preview_token is not None and preview_token != plan['preview_token']:
+        plan = employee_import_plan(conn, records, layout)
+        if preview_token != plan['preview_token']:
             raise ValueError("미리보기 이후 명부 또는 사원 정보가 변경되었습니다. 다시 미리보기를 확인해 주세요.")
+        if plan['name_change_count'] and not confirm_name_changes:
+            raise ValueError("성명이 변경되는 사원이 있습니다. 같은 사번의 동일인인지 확인해 주세요.")
         now = datetime.now()
         for change in plan['changes']:
-            if not change['changed']:
-                continue
             employee = change['employee']
             if change['before'] is None:
                 conn.execute('INSERT INTO employees(emp_id,name,team_name,position,phone,ssn,last_updated) VALUES (?,?,?,?,?,?,?)',

@@ -520,7 +520,10 @@ def admin_upload_excel():
         file.save(file_path)
         if preview:
             return jsonify(db.preview_employees_from_excel(file_path))
-        inserted, updated, skipped = db.upsert_employees_from_excel(file_path, preview_token=token)
+        inserted, updated, skipped = db.upsert_employees_from_excel(
+            file_path, preview_token=token,
+            confirm_name_changes=request.form.get('confirm_name_changes') == '1',
+        )
         return jsonify({"success": True, "message": f"명부 반영 완료: 신규 {inserted}명, 수정 {updated}명, 동일 {skipped}명"})
     except ValueError as error:
         return jsonify({"detail": str(error)}), 400

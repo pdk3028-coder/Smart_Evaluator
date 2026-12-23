@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { PDFDocument } from 'pdf-lib';
 import QuestionManager from './QuestionManager';
+import EmployeeRosterUpload from './EmployeeRosterUpload';
 import './ProjectManager.css';
 
 function AdminDashboard({ onLogout }) {
@@ -75,12 +76,6 @@ function AdminDashboard({ onLogout }) {
   // 엑셀 붙여넣기 일괄 추가 상태
   const [excelPasteText, setExcelPasteText] = useState('');
   const [mappingPreview, setMappingPreview] = useState([]); // [{ inputName, matchedEmp, status, candidates }]
-
-  const [file, setFile] = useState(null);
-  const [uploadPreview, setUploadPreview] = useState(null);
-  const [uploadLoading, setUploadLoading] = useState(false);
-  const [uploadMsg, setUploadMsg] = useState('');
-  const [uploadError, setUploadError] = useState('');
 
   // 직접 사원 추가 입력 상태
   const [newEmpId, setNewEmpId] = useState('');
@@ -308,49 +303,6 @@ function AdminDashboard({ onLogout }) {
           emp.emp_id.toLowerCase().includes(query)
         );
       }).slice(0, 10);
-
-  // 엑셀 업로드 처리
-  const handleExcelUpload = async (e) => {
-    e.preventDefault();
-    setUploadMsg('');
-    setUploadError('');
-
-    if (!file) {
-      setUploadError('업로드할 엑셀 파일을 선택해 주세요.');
-      return;
-    }
-
-    const formData = new FormData();
-    formData.append('file', file);
-    if (uploadPreview) formData.append('preview_token', uploadPreview.preview_token);
-    setUploadLoading(true);
-
-    try {
-      const response = await apiFetch(`/api/admin/upload-excel${uploadPreview ? '' : '?preview=1'}`, {
-        method: 'POST',
-        body: formData,
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.detail || '엑셀 업로드에 실패했습니다.');
-      }
-
-      if (!uploadPreview) {
-        setUploadPreview(data);
-        return;
-      }
-      setUploadPreview(null);
-      setUploadMsg(data.message);
-      setFile(null);
-      fetchData();
-    } catch (err) {
-      setUploadError(err.message);
-      setUploadPreview(null);
-    } finally {
-      setUploadLoading(false);
-    }
-  };
 
   // 직접 사원 추가 처리
   const handleDirectCreateEmployee = async (e) => {
@@ -1341,12 +1293,7 @@ function AdminDashboard({ onLogout }) {
         
         {/* === 사원명부 관리 탭 === */}
         {activeTab === 'employees' && (
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'minmax(400px, 460px) 1fr',
-            gap: '24px',
-            alignItems: 'start'
-          }}>
+          <div className="employee-roster-grid">
             {/* 좌측 영역: 사원명부 업로드 및 직접 추가 */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
               
@@ -1377,45 +1324,8 @@ function AdminDashboard({ onLogout }) {
                   </div>
                 </div>
                 
-                {uploadMsg && (
-                  <div className="alert alert-success" style={{ marginBottom: '12px' }}>
-                    <span>{uploadMsg}</span>
-                  </div>
-                )}
-                {uploadError && (
-                  <div className="alert alert-error" style={{ marginBottom: '12px' }}>
-                    <span>{uploadError}</span>
-                  </div>
-                )}
-
-                <form onSubmit={handleExcelUpload} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <div className="input-group">
-                    <input
-                      type="file"
-                      accept=".xls,.xlsx"
-                      className="input-field"
-                      style={{ padding: '8px 12px', fontSize: '13px' }}
-                      onChange={(e) => { setFile(e.target.files[0]); setUploadPreview(null); }}
-                      disabled={uploadLoading}
-                    />
-                  </div>
-                  {uploadPreview && (
-                    <div style={{ fontSize: '12px', maxHeight: '260px', overflowY: 'auto' }}>
-                      <strong>신규 {uploadPreview.inserted}명 · 수정 {uploadPreview.updated}명 · 동일 {uploadPreview.skipped}명</strong>
-                      <p>소속·전화번호 변경을 확인한 후 반영해 주세요. 빈 전화번호는 기존 번호를 유지합니다.</p>
-                      {uploadPreview.changes.filter((change) => change.changed).map((change) => (
-                        <div key={change.employee.emp_id} style={{ borderBottom: '1px solid #e2e8f0', padding: '8px 0' }}>
-                          <strong>{change.employee.name} ({change.employee.emp_id})</strong>
-                          <div>소속: {change.before?.team_name || '(없음)'} → {change.employee.team_name || '(없음)'}</div>
-                          <div>직급: {change.before?.position || '(없음)'} → {change.employee.position || '(없음)'}</div>
-                          <div>전화번호: {change.before?.phone || '(없음)'} → {change.employee.phone || '(없음)'}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <button className="btn btn-secondary" type="submit" disabled={uploadLoading} style={{ padding: '10px', fontSize: '14px' }}>
-                    {uploadLoading ? '처리 중...' : uploadPreview ? '확인한 변경사항 반영' : '명부 변경사항 미리보기'}
-                  </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <EmployeeRosterUpload onApplied={fetchData} />
                   <button
                     type="button"
                     className="btn btn-danger"
@@ -1428,7 +1338,7 @@ function AdminDashboard({ onLogout }) {
                   >
                     전체 사원 정보 초기화
                   </button>
-                </form>
+                </div>
               </div>
 
               {/* 2. 직접 사원 추가 */}

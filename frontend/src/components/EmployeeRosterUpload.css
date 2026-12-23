@@ -1,0 +1,38 @@
+.employee-roster-grid {
+  display: grid;
+  grid-template-columns: minmax(350px, 40%) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+.employee-roster-grid > *, .employee-roster-grid .card { min-width: 0; }
+.employee-roster-grid table { white-space: nowrap; }
+.roster-upload {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.roster-upload > p, .roster-summary p, .roster-id, .roster-field { color: var(--text-secondary); font-size: 12px; }
+.roster-upload .input-field { width: 100%; padding: 9px; font-size: 13px; }
+.roster-upload .btn { padding: 10px; font-size: 14px; }
+.roster-summary, .roster-renamed { border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px; }
+.roster-summary { background: var(--background-color); }
+.roster-summary > strong { color: var(--primary-hover); }
+.roster-renamed { background: #fffbeb; border-color: #fcd34d; color: #854d0e; }
+.roster-renamed p { font-size: 12px; }
+.roster-renamed label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-weight: 600; }
+.roster-renamed input { margin-top: 3px; flex: 0 0 auto; width: 16px; height: 16px; }
+.roster-changes { max-height: 260px; overflow-y: auto; list-style: none; padding: 0 4px; }
+.roster-renamed .roster-changes { margin: 8px 0; padding: 0 10px; border-radius: 6px; background: white; }
+.roster-changes li { padding: 8px 0; }
+.roster-changes li + li { border-top: 1px solid var(--border-color); }
+.roster-id, .roster-new { display: inline-block; margin-left: 8px; }
+.roster-new { background: #ecfdf5; color: #047857; font-weight: 600; font-size: 11px; padding: 0 5px; border-radius: 4px; }
+.roster-field { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 6px; }
+.roster-field b { font-weight: 600; color: var(--text-primary); }
+@media (max-width: 900px) {
+  .employee-roster-grid { grid-template-columns: minmax(0, 1fr); }
+}
